@@ -1788,25 +1788,11 @@ def load_genesis(genesis_json_path: str, authority: bool = False):
                 commit_state_to_db(_canonical_head_hash, latest["header"]["block_number"] if latest else 0)
         print(f"[INFO][chain_state] State loaded successfully. Last known block hash: '{_canonical_head_hash[:16]}...'")
     else:
-        print("[WARN][chain_state] DB has blocks but no canonical state! Rebuilding.")
-        rebuild = rebuild_state_from_blockchain(start_block=0)
-        latest = db.get_canonical_head_block()
-        if rebuild.ok and latest:
-            commit_state_to_db(latest["block_hash"], latest["header"]["block_number"])
-        elif not rebuild.ok:
-            # Preserve "advertised head == applied-state head": commit only the
-            # head we actually replayed (_canonical_head_hash), never the DB tip.
-            good = db.get_block_by_hash(_canonical_head_hash) if _canonical_head_hash else None
-            good_num = good['header']['block_number'] if good else 0
-            logger.error(
-                "[chain_state] Startup rebuild aborted at block #%s (reason=%s); "
-                "committing last-good head %s... (num %s) instead of DB tip.",
-                rebuild.stopped_at_block, rebuild.reason,
-                (_canonical_head_hash or '')[:16], good_num,
-            )
-            if _canonical_head_hash:
-                commit_state_to_db(_canonical_head_hash, good_num)
-        
+        raise ValueError(
+            "FATAL: Canonical head row and stored chain state disagree; "
+            "refusing to start. Restore the database or resync the node."
+        )
+
 def get_balance(address_hex: str) -> int:
     """The spendable balance: the stored balance, or the pending faucet grant
     of an address with no account record."""
@@ -2386,6 +2372,7 @@ def _restore_approvals(lm) -> None:
 def _restore_rule_change_requests(lm) -> None:
     """Rebuild the rule-change book, terminal requests included: their status is
     bound into the state root."""
+    import tau_defs
     from consensus.approvals import RuleChangeRequestEntry, STATUS_OPEN
 
     def _index_map(raw):
@@ -2421,6 +2408,7 @@ def _restore_rule_change_requests(lm) -> None:
         entries[request_id] = RuleChangeRequestEntry(
             sender_pubkey=row.get("sender_pubkey") or "",
             kind=int(row.get("kind") or 0),
+            part=int(row.get("part") or tau_defs.DEFAULT_POLICY_PART),
             body=row.get("body") or "",
             offer_id=row.get("offer_id") or "",
             approvers=_index_map(row.get("approvers_json")),
